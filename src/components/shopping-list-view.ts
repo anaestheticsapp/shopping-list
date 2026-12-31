@@ -3,7 +3,21 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { ShoppingStore } from '../state/shopping-store';
 import type { ActiveGroup, ShoppingItem } from '../state/types';
-import { formatAddItemFeedback, formatRenameFeedback, type ToastMessage } from './feedback';
+import { extractItemsWithGemini } from '../voice/gemini-client';
+import {
+  isSpeechRecognitionSupported,
+  startSpeechCapture,
+  type SpeechSession,
+} from '../voice/speech-capture';
+import { VoiceError, type VoiceStatus } from '../voice/types';
+import type { VoiceSettingsStore } from '../voice/voice-settings-store';
+import {
+  formatAddItemFeedback,
+  formatRenameFeedback,
+  formatVoiceAddFeedback,
+  formatVoiceErrorFeedback,
+  type ToastMessage,
+} from './feedback';
 import {
   computeDropTarget,
   computeKeyboardMove,
@@ -78,6 +92,146 @@ export class ShoppingListView extends LitElement {
     .add-btn:focus-visible {
       outline: 2px solid var(--text-primary);
       outline-offset: 2px;
+    }
+
+    .voice-btn {
+      appearance: none;
+      min-width: 48px;
+      min-height: 48px;
+      padding: 0;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .voice-btn:active {
+      background: var(--bg-surface-2);
+    }
+
+    .voice-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .voice-btn.listening {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+      color: var(--danger);
+      animation: voice-pulse 1.4s ease-in-out infinite;
+    }
+
+    .voice-btn.processing {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+      cursor: progress;
+    }
+
+    .voice-btn:disabled {
+      opacity: 0.78;
+    }
+
+    .voice-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin: -0.875rem 0 1.25rem;
+      padding: 0.625rem 0.75rem;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-strong);
+    }
+
+    .voice-bar.listening {
+      border-color: var(--danger);
+    }
+
+    .voice-bar.processing {
+      border-color: var(--accent);
+    }
+
+    .voice-bar-text {
+      display: flex;
+      flex-direction: column;
+      gap: 0.125rem;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .voice-bar-label {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+    }
+
+    .voice-bar.listening .voice-bar-label {
+      color: var(--danger);
+    }
+
+    .voice-bar.processing .voice-bar-label {
+      color: var(--accent);
+    }
+
+    .voice-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .voice-transcript {
+      font-size: 0.9375rem;
+      color: var(--text-primary);
+      word-break: break-word;
+    }
+
+    .voice-cancel-btn {
+      appearance: none;
+      min-height: var(--touch-min);
+      padding: 0 0.75rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .voice-cancel-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    @keyframes voice-pulse {
+      0%,
+      100% {
+        box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.35);
+      }
+      50% {
+        box-shadow: 0 0 0 6px rgba(248, 113, 113, 0);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .voice-btn.listening {
+        animation: none;
+      }
     }
 
     .section {
@@ -236,10 +390,19 @@ export class ShoppingListView extends LitElement {
   store!: ShoppingStore;
 
   @property({ attribute: false })
+  voiceSettingsStore?: VoiceSettingsStore;
+
+  @property({ attribute: false })
   items: ShoppingItem[] = [];
 
   @state()
   protected inputValue = '';
+
+  @state()
+  protected voiceStatus: VoiceStatus = 'idle';
+
+  @state()
+  protected voiceTranscript = '';
 
   @state()
   protected draggedId: string | null = null;
@@ -255,10 +418,13 @@ export class ShoppingListView extends LitElement {
 
   #activePointerId: number | null = null;
   #capturedHandle: HTMLElement | null = null;
+  #speechSession: SpeechSession | null = null;
+  #geminiAbort: AbortController | null = null;
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#cleanupDrag();
+    this.#cancelVoice();
   }
 
   #emitToast(toast: ToastMessage | null): void {
@@ -279,6 +445,101 @@ export class ShoppingListView extends LitElement {
       this.inputValue = '';
     }
     this.#emitToast(formatAddItemFeedback(result));
+  }
+
+  #cancelVoice(): void {
+    this.#speechSession?.cancel();
+    this.#speechSession = null;
+    this.#geminiAbort?.abort();
+    this.#geminiAbort = null;
+    this.voiceStatus = 'idle';
+    this.voiceTranscript = '';
+  }
+
+  async #onVoiceClick(): Promise<void> {
+    if (this.voiceStatus === 'listening') {
+      this.#speechSession?.stop();
+      return;
+    }
+    if (this.voiceStatus === 'processing') {
+      return;
+    }
+
+    if (!isSpeechRecognitionSupported()) {
+      this.#emitToast(formatVoiceErrorFeedback('unsupported'));
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.#emitToast(formatVoiceErrorFeedback('offline'));
+      return;
+    }
+
+    const apiKey = this.voiceSettingsStore?.getApiKey() ?? null;
+    if (!apiKey) {
+      this.dispatchEvent(
+        new CustomEvent('open-voice-settings', {
+          detail: { notice: 'Paste your Gemini API key to enable voice input.' },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      return;
+    }
+
+    this.voiceStatus = 'listening';
+    this.voiceTranscript = '';
+
+    let session: SpeechSession;
+    try {
+      session = startSpeechCapture({
+        lang: 'en-GB',
+        onInterim: (text) => {
+          this.voiceTranscript = text;
+        },
+      });
+    } catch (error) {
+      this.voiceStatus = 'idle';
+      const code = error instanceof VoiceError ? error.code : 'unsupported';
+      this.#emitToast(formatVoiceErrorFeedback(code));
+      return;
+    }
+
+    this.#speechSession = session;
+
+    try {
+      const transcript = await session.promise;
+      this.#speechSession = null;
+
+      if (!transcript.trim()) {
+        this.#emitToast(formatVoiceErrorFeedback('no-speech'));
+        return;
+      }
+
+      this.voiceTranscript = transcript;
+      this.voiceStatus = 'processing';
+
+      const abortController = new AbortController();
+      this.#geminiAbort = abortController;
+
+      const extracted = await extractItemsWithGemini({
+        apiKey,
+        transcript,
+        existingItems: this.items.map((item) => item.name),
+        signal: abortController.signal,
+      });
+
+      const summary = this.store.addItems(extracted);
+      this.#emitToast(formatVoiceAddFeedback(summary));
+    } catch (error) {
+      const code = error instanceof VoiceError ? error.code : 'network';
+      this.#emitToast(formatVoiceErrorFeedback(code));
+    } finally {
+      this.#speechSession = null;
+      this.#geminiAbort = null;
+      this.voiceStatus = 'idle';
+      this.voiceTranscript = '';
+    }
   }
 
   #onToggle(event: CustomEvent<{ id: string }>): void {
@@ -497,6 +758,14 @@ export class ShoppingListView extends LitElement {
     const isDragging = this.draggedId !== null;
     const isBlocked = isDragging && this.dropTarget === null;
 
+    const isVoiceListening = this.voiceStatus === 'listening';
+    const isVoiceProcessing = this.voiceStatus === 'processing';
+    const voiceAriaLabel = isVoiceListening
+      ? 'Stop listening and add items'
+      : isVoiceProcessing
+        ? 'Understanding voice input'
+        : 'Add items by voice';
+
     return html`
       <form class="add-form" @submit=${this.#onSubmit}>
         <input
@@ -512,7 +781,54 @@ export class ShoppingListView extends LitElement {
           }}
         />
         <button class="add-btn" type="submit">Add</button>
+        <button
+          class="voice-btn ${this.voiceStatus}"
+          type="button"
+          aria-label=${voiceAriaLabel}
+          aria-pressed=${isVoiceListening ? 'true' : 'false'}
+          aria-busy=${isVoiceProcessing ? 'true' : 'false'}
+          ?disabled=${isVoiceProcessing}
+          @click=${this.#onVoiceClick}
+        >
+          ${isVoiceListening
+            ? html`
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2.5"></rect>
+                </svg>
+              `
+            : html`
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                  <line x1="12" y1="19" x2="12" y2="23"></line>
+                  <line x1="8" y1="23" x2="16" y2="23"></line>
+                </svg>
+              `}
+        </button>
       </form>
+
+      ${this.voiceStatus !== 'idle'
+        ? html`
+            <div class="voice-bar ${this.voiceStatus}" role="status" aria-live="polite">
+              <div class="voice-bar-text">
+                <span class="voice-bar-label">
+                  <span class="voice-dot" aria-hidden="true"></span>
+                  ${isVoiceListening ? 'Listening…' : 'Understanding…'}
+                </span>
+                <span class="voice-transcript">
+                  ${this.voiceTranscript || 'Speak the items or meal you need'}
+                </span>
+              </div>
+              <button
+                class="voice-cancel-btn"
+                type="button"
+                @click=${this.#cancelVoice}
+              >
+                Cancel
+              </button>
+            </div>
+          `
+        : ''}
 
       <section class="section" aria-labelledby="heading-now" data-group="now">
         <div class="section-header">

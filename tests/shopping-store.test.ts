@@ -105,6 +105,76 @@ describe('ShoppingStore — add & deduplication', () => {
     expect(store.getItems('later')).toHaveLength(0);
     expect(store.getItems('done').map((i) => i.name)).toEqual(['Olive oil']);
   });
+
+  it('adds a new item directly to Later when targetGroup is later', () => {
+    const storage = new MemoryStorage();
+    const store = new ShoppingStore(storage);
+
+    const res = store.addItem('  Paper towels ', 'later');
+    expect(res.outcome).toBe('added');
+    expect(res.item?.name).toBe('Paper towels');
+    expect(res.item?.group).toBe('later');
+    expect(res.item?.order).toBe(0);
+
+    const reloaded = new ShoppingStore(storage);
+    expect(reloaded.getItems('later').map((i) => i.name)).toEqual(['Paper towels']);
+    expect(reloaded.getItems('now')).toHaveLength(0);
+  });
+
+  it('skips existing Now, Later, and Done items when adding to Later without demoting Now', () => {
+    const store = new ShoppingStore(new MemoryStorage());
+    const milk = store.addItem('Milk').item!;
+    const soap = store.addItem('Soap', 'later').item!;
+    const eggs = store.addItem('Eggs').item!;
+    store.toggleItem(eggs.id);
+
+    expect(store.addItem('milk', 'later').outcome).toBe('skipped-now');
+    expect(store.addItem('SOAP', 'later').outcome).toBe('skipped-later');
+    expect(store.addItem('eggs', 'later').outcome).toBe('skipped-done');
+
+    expect(store.getItems('now').map((i) => i.id)).toEqual([milk.id]);
+    expect(store.getItems('later').map((i) => i.id)).toEqual([soap.id]);
+    expect(store.getItems('done').map((i) => i.id)).toEqual([eggs.id]);
+  });
+
+  it('addItems adds mixed Now and Later entries in a single commit', () => {
+    const store = new ShoppingStore(new MemoryStorage());
+    const garlic = store.addItem('Garlic', 'later').item!;
+    store.addItem('Milk');
+    const foil = store.addItem('Foil', 'later').item!;
+    const eggs = store.addItem('Eggs').item!;
+    store.toggleItem(eggs.id);
+
+    let notifications = 0;
+    store.subscribe(() => {
+      notifications += 1;
+    });
+
+    const summary = store.addItems([
+      { name: 'Cheese', group: 'now' },
+      { name: 'Garlic', group: 'now' },
+      { name: 'Olive oil', group: 'later' },
+      { name: 'milk', group: 'later' },
+      { name: 'foil', group: 'later' },
+      { name: 'eggs', group: 'later' },
+      { name: '   ', group: 'now' },
+    ]);
+
+    expect(notifications).toBe(1);
+    expect(summary).toEqual({
+      added: ['Cheese', 'Olive oil'],
+      promoted: ['Garlic'],
+      skippedNow: ['Milk'],
+      skippedLater: ['Foil'],
+      skippedDone: ['Eggs'],
+      invalid: 1,
+    });
+    expect(store.getItems('now').map((i) => i.name)).toEqual(['Milk', 'Cheese', 'Garlic']);
+    expect(store.getItems('later').map((i) => i.name)).toEqual(['Foil', 'Olive oil']);
+    expect(store.getItems('done').map((i) => i.name)).toEqual(['Eggs']);
+    expect(store.findByName('Garlic')?.id).toBe(garlic.id);
+    expect(store.findByName('Foil')?.id).toBe(foil.id);
+  });
 });
 
 describe('ShoppingStore — check/uncheck & previousGroup', () => {

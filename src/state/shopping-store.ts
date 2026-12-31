@@ -1,7 +1,9 @@
 import { cleanItemName, normalizeItemKey } from './normalize';
 import type {
   ActiveGroup,
+  AddItemInput,
   AddItemResult,
+  AddItemsResult,
   AddManyResult,
   ItemGroup,
   PersistedStateV1,
@@ -57,8 +59,8 @@ export class ShoppingStore {
     return found ? { ...found } : undefined;
   }
 
-  addItem(rawName: string): AddItemResult {
-    const result = this.#addItemInternal(rawName);
+  addItem(rawName: string, targetGroup: ActiveGroup = 'now'): AddItemResult {
+    const result = this.#addItemInternal(rawName, targetGroup);
     if (result.outcome === 'added' || result.outcome === 'promoted') {
       this.#commit();
     }
@@ -66,17 +68,26 @@ export class ShoppingStore {
   }
 
   addMany(rawNames: string[]): AddManyResult {
-    const summary: AddManyResult = {
+    const { added, promoted, skippedNow, skippedDone, invalid } = this.addItems(
+      rawNames.map((name) => ({ name, group: 'now' as const })),
+    );
+    return { added, promoted, skippedNow, skippedDone, invalid };
+  }
+
+  addItems(entries: ReadonlyArray<AddItemInput>): AddItemsResult {
+    const summary: AddItemsResult = {
       added: [],
       promoted: [],
       skippedNow: [],
+      skippedLater: [],
       skippedDone: [],
       invalid: 0,
     };
 
     let mutated = false;
-    for (const raw of rawNames) {
-      const result = this.#addItemInternal(raw);
+    for (const entry of entries) {
+      const targetGroup: ActiveGroup = entry.group === 'later' ? 'later' : 'now';
+      const result = this.#addItemInternal(entry.name, targetGroup);
       switch (result.outcome) {
         case 'added':
           summary.added.push(result.item!.name);
@@ -88,6 +99,9 @@ export class ShoppingStore {
           break;
         case 'skipped-now':
           summary.skippedNow.push(result.item!.name);
+          break;
+        case 'skipped-later':
+          summary.skippedLater.push(result.item!.name);
           break;
         case 'skipped-done':
           summary.skippedDone.push(result.item!.name);
@@ -197,7 +211,7 @@ export class ShoppingStore {
     return true;
   }
 
-  #addItemInternal(rawName: string): AddItemResult {
+  #addItemInternal(rawName: string, targetGroup: ActiveGroup): AddItemResult {
     const cleaned = cleanItemName(rawName);
     if (!cleaned) return { outcome: 'invalid' };
 
@@ -211,7 +225,10 @@ export class ShoppingStore {
       if (existing.group === 'done') {
         return { outcome: 'skipped-done', item: { ...existing } };
       }
-      // Existing in 'later' -> promote to 'now'
+      if (targetGroup === 'later') {
+        return { outcome: 'skipped-later', item: { ...existing } };
+      }
+      // Existing in 'later' and requested for 'now' -> promote to 'now'
       existing.group = 'now';
       existing.order = this.#items.filter((entry) => entry.group === 'now' && entry.id !== existing.id).length;
       this.#reindexGroup('later');
@@ -222,8 +239,8 @@ export class ShoppingStore {
     const newItem: ShoppingItem = {
       id: crypto.randomUUID(),
       name: cleaned,
-      group: 'now',
-      order: this.#items.filter((entry) => entry.group === 'now').length,
+      group: targetGroup,
+      order: this.#items.filter((entry) => entry.group === targetGroup).length,
     };
     this.#items.push(newItem);
     return { outcome: 'added', item: { ...newItem } };

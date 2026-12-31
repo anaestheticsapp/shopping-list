@@ -3,6 +3,8 @@ import {
   formatAddItemFeedback,
   formatBatchFeedback,
   formatRenameFeedback,
+  formatVoiceAddFeedback,
+  formatVoiceErrorFeedback,
 } from '../src/components/feedback';
 import type { ShoppingItem } from '../src/state/types';
 
@@ -66,5 +68,59 @@ describe('UI feedback formatting', () => {
       text: 'Skipped 1',
       tone: 'info',
     });
+  });
+
+  it('formats concise voice add summaries including named small batches and skippedLater', () => {
+    expect(
+      formatVoiceAddFeedback({
+        added: ['Meat', 'Cheese', 'Pasta'],
+        promoted: [],
+        skippedNow: [],
+        skippedLater: [],
+        skippedDone: [],
+        invalid: 0,
+      }),
+    ).toEqual({
+      text: 'Added Meat, Cheese, Pasta',
+      tone: 'success',
+    });
+
+    expect(
+      formatVoiceAddFeedback({
+        added: ['Tortillas', 'Beef', 'Salsa', 'Lime'],
+        promoted: ['Cheese'],
+        skippedNow: [],
+        skippedLater: ['Olive oil'],
+        skippedDone: [],
+        invalid: 0,
+      }),
+    ).toEqual({
+      text: 'Added 4, moved 1 to Now, skipped 1',
+      tone: 'success',
+    });
+
+    expect(
+      formatVoiceAddFeedback({
+        added: [],
+        promoted: [],
+        skippedNow: [],
+        skippedLater: [],
+        skippedDone: [],
+        invalid: 0,
+      }),
+    ).toEqual({
+      text: 'No grocery items found in what you said',
+      tone: 'info',
+    });
+  });
+
+  it('maps voice error codes to actionable toasts and suppresses user abort', () => {
+    expect(formatVoiceErrorFeedback('aborted')).toBeNull();
+    expect(formatVoiceErrorFeedback('offline')?.tone).toBe('warning');
+    expect(formatVoiceErrorFeedback('mic-denied')?.tone).toBe('error');
+    expect(formatVoiceErrorFeedback('invalid-key')?.text).toContain('Settings');
+    expect(formatVoiceErrorFeedback('rate-limited')?.tone).toBe('warning');
+    expect(formatVoiceErrorFeedback('timeout')?.tone).toBe('error');
+    expect(formatVoiceErrorFeedback('no-speech')?.tone).toBe('info');
   });
 });

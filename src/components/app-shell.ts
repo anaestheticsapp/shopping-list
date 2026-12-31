@@ -3,9 +3,12 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { RECIPES } from '../recipes/recipes-data.generated';
 import { ShoppingStore } from '../state/shopping-store';
 import type { ShoppingItem } from '../state/types';
+import { VoiceSettingsStore } from '../voice/voice-settings-store';
 import type { ToastMessage } from './feedback';
+import type { VoiceSettingsDialog } from './voice-settings-dialog';
 import './shopping-list-view';
 import './cooking-view';
+import './voice-settings-dialog';
 
 type AppTab = 'shopping' | 'cooking';
 
@@ -49,6 +52,41 @@ export class AppShell extends LitElement {
       font-size: 1.25rem;
       font-weight: 700;
       letter-spacing: -0.02em;
+    }
+
+    .settings-btn {
+      margin-left: auto;
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      min-width: var(--touch-min);
+      min-height: var(--touch-min);
+      padding: 0;
+      border-radius: var(--radius-sm);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      position: relative;
+    }
+
+    .settings-btn:active {
+      background: var(--bg-surface-2);
+    }
+
+    .settings-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+
+    .settings-dot {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
     }
 
     main {
@@ -162,8 +200,14 @@ export class AppShell extends LitElement {
   @property({ attribute: false })
   store: ShoppingStore = new ShoppingStore();
 
+  @property({ attribute: false })
+  voiceSettingsStore: VoiceSettingsStore = new VoiceSettingsStore();
+
   @state()
   protected items: ShoppingItem[] = [];
+
+  @state()
+  protected hasVoiceKey = false;
 
   @state()
   protected activeTab: AppTab = 'shopping';
@@ -175,6 +219,7 @@ export class AppShell extends LitElement {
   protected updateReady = false;
 
   #unsubscribe: (() => void) | null = null;
+  #unsubscribeVoice: (() => void) | null = null;
   #toastTimer: ReturnType<typeof setTimeout> | null = null;
   #applySwUpdate: (() => void) | null = null;
 
@@ -190,6 +235,10 @@ export class AppShell extends LitElement {
     this.#unsubscribe = this.store.subscribe(() => {
       this.items = this.store.getItems();
     });
+    this.hasVoiceKey = this.voiceSettingsStore.hasApiKey();
+    this.#unsubscribeVoice = this.voiceSettingsStore.subscribe(() => {
+      this.hasVoiceKey = this.voiceSettingsStore.hasApiKey();
+    });
     window.addEventListener('sw-update-available', this.#onSwUpdate);
   }
 
@@ -197,11 +246,22 @@ export class AppShell extends LitElement {
     super.disconnectedCallback();
     this.#unsubscribe?.();
     this.#unsubscribe = null;
+    this.#unsubscribeVoice?.();
+    this.#unsubscribeVoice = null;
     window.removeEventListener('sw-update-available', this.#onSwUpdate);
     if (this.#toastTimer) {
       clearTimeout(this.#toastTimer);
       this.#toastTimer = null;
     }
+  }
+
+  #openVoiceSettings(notice = ''): void {
+    const dialog = this.renderRoot.querySelector<VoiceSettingsDialog>('voice-settings-dialog');
+    dialog?.open(notice);
+  }
+
+  #onOpenVoiceSettings(event: CustomEvent<{ notice?: string }>): void {
+    this.#openVoiceSettings(event.detail?.notice ?? '');
   }
 
   #onShowToast(event: CustomEvent<ToastMessage>): void {
@@ -227,6 +287,18 @@ export class AppShell extends LitElement {
           </svg>
         </div>
         <h1>${this.activeTab === 'shopping' ? 'Shopping List' : 'Cooking'}</h1>
+        <button
+          class="settings-btn"
+          type="button"
+          aria-label="Voice settings"
+          @click=${() => this.#openVoiceSettings()}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          ${this.hasVoiceKey ? html`<span class="settings-dot" aria-hidden="true"></span>` : ''}
+        </button>
       </header>
 
       ${this.updateReady
@@ -246,11 +318,23 @@ export class AppShell extends LitElement {
           `
         : ''}
 
-      <main @show-toast=${this.#onShowToast}>
+      <main
+        @show-toast=${this.#onShowToast}
+        @open-voice-settings=${this.#onOpenVoiceSettings}
+      >
         ${this.activeTab === 'shopping'
-          ? html`<shopping-list-view .store=${this.store} .items=${this.items}></shopping-list-view>`
+          ? html`<shopping-list-view
+              .store=${this.store}
+              .voiceSettingsStore=${this.voiceSettingsStore}
+              .items=${this.items}
+            ></shopping-list-view>`
           : html`<cooking-view .recipes=${RECIPES} .store=${this.store} .items=${this.items}></cooking-view>`}
       </main>
+
+      <voice-settings-dialog
+        .settingsStore=${this.voiceSettingsStore}
+        @show-toast=${this.#onShowToast}
+      ></voice-settings-dialog>
 
       ${this.toast
         ? html`
