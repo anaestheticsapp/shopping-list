@@ -1,0 +1,6 @@
+node_modules/
+dist/
+src/recipes/recipes-data.generated.ts
+.DS_Store
+*.log
+.agents
