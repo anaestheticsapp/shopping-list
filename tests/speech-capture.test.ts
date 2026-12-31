@@ -141,7 +141,8 @@ describe('speech-capture', () => {
       ['not-allowed', 'mic-denied'],
       ['service-not-allowed', 'mic-denied'],
       ['no-speech', 'no-speech'],
-      ['network', 'network'],
+      ['network', 'speech-error'],
+      ['language-not-supported', 'speech-error'],
     ] as const) {
       const session = startSpeechCapture({ recognitionCtor: FakeSpeechRecognition });
       FakeSpeechRecognition.lastInstance!.emitError(nativeErr);

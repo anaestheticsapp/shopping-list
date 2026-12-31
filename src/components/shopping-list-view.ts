@@ -3,7 +3,11 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { ShoppingStore } from '../state/shopping-store';
 import type { ActiveGroup, ShoppingItem } from '../state/types';
-import { extractItemsWithGemini } from '../voice/gemini-client';
+import {
+  GEMINI_MODEL,
+  buildGeminiModelChain,
+  extractItemsWithGemini,
+} from '../voice/gemini-client';
 import {
   isSpeechRecognitionSupported,
   startSpeechCapture,
@@ -522,18 +526,28 @@ export class ShoppingListView extends LitElement {
       const abortController = new AbortController();
       this.#geminiAbort = abortController;
 
+      const preferredModel = this.voiceSettingsStore?.getModel() ?? GEMINI_MODEL;
       const extracted = await extractItemsWithGemini({
         apiKey,
         transcript,
         existingItems: this.items.map((item) => item.name),
+        models: buildGeminiModelChain(preferredModel),
         signal: abortController.signal,
       });
 
       const summary = this.store.addItems(extracted);
       this.#emitToast(formatVoiceAddFeedback(summary));
     } catch (error) {
-      const code = error instanceof VoiceError ? error.code : 'network';
-      this.#emitToast(formatVoiceErrorFeedback(code));
+      if (error instanceof VoiceError) {
+        this.#emitToast(
+          formatVoiceErrorFeedback(error.code, {
+            status: error.status,
+            detail: error.detail,
+          }),
+        );
+      } else {
+        this.#emitToast(formatVoiceErrorFeedback('network'));
+      }
     } finally {
       this.#speechSession = null;
       this.#geminiAbort = null;

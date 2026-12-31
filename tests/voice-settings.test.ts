@@ -120,4 +120,35 @@ describe('VoiceSettingsStore', () => {
     store.setApiKey('AIzaAgain');
     expect(calls).toBe(2);
   });
+
+  it('defaults model to gemini-3.8-flash and persists custom model selection', () => {
+    const storage = new MemoryStorage();
+    const store = new VoiceSettingsStore(storage);
+
+    expect(store.getModel()).toBe('gemini-3.8-flash');
+
+    store.setApiKey('AIzaModelKey');
+    expect(store.setModel('gemini-3.5-flash-lite')).toBe(true);
+    expect(store.getModel()).toBe('gemini-3.5-flash-lite');
+
+    const reloaded = new VoiceSettingsStore(storage);
+    expect(reloaded.getApiKey()).toBe('AIzaModelKey');
+    expect(reloaded.getModel()).toBe('gemini-3.5-flash-lite');
+
+    // Rejects unknown model strings without mutating current choice
+    expect(reloaded.setModel('not-a-real-model')).toBe(false);
+    expect(reloaded.getModel()).toBe('gemini-3.5-flash-lite');
+  });
+
+  it('falls back to gemini-3.8-flash when stored model is invalid', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      VOICE_SETTINGS_STORAGE_KEY,
+      JSON.stringify({ version: 1, geminiApiKey: 'AIzaValid', geminiModel: 'deprecated-model' }),
+    );
+
+    const store = new VoiceSettingsStore(storage);
+    expect(store.getApiKey()).toBe('AIzaValid');
+    expect(store.getModel()).toBe('gemini-3.8-flash');
+  });
 });

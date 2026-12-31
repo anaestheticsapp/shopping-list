@@ -1,10 +1,17 @@
 import type { StorageLike } from '../state/types';
+import { GEMINI_MODEL, isSupportedGeminiModel } from './gemini-client';
 import type { VoiceSettingsV1 } from './types';
 
 export const VOICE_SETTINGS_STORAGE_KEY = 'shopping-list:voice-settings:v1';
 
+interface LoadedSettings {
+  apiKey: string | null;
+  model: string;
+}
+
 export class VoiceSettingsStore {
   #apiKey: string | null = null;
+  #model: string = GEMINI_MODEL;
   #listeners = new Set<() => void>();
   readonly #storage: StorageLike | null;
 
@@ -12,7 +19,9 @@ export class VoiceSettingsStore {
     this.#storage =
       storage ??
       (typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null);
-    this.#apiKey = this.#load();
+    const loaded = this.#load();
+    this.#apiKey = loaded.apiKey;
+    this.#model = loaded.model;
   }
 
   subscribe(listener: () => void): () => void {
@@ -30,12 +39,25 @@ export class VoiceSettingsStore {
     return this.#apiKey !== null;
   }
 
+  getModel(): string {
+    return this.#model;
+  }
+
   setApiKey(rawKey: string): boolean {
     const trimmed = rawKey.trim();
     if (!trimmed) return false;
 
     this.#apiKey = trimmed;
-    this.#save(trimmed);
+    this.#save();
+    this.#notify();
+    return true;
+  }
+
+  setModel(model: string): boolean {
+    if (!isSupportedGeminiModel(model)) return false;
+
+    this.#model = model;
+    this.#save();
     this.#notify();
     return true;
   }
@@ -43,6 +65,7 @@ export class VoiceSettingsStore {
   clearApiKey(): void {
     const hadKey = this.#apiKey !== null;
     this.#apiKey = null;
+    this.#model = GEMINI_MODEL;
     this.#remove();
     if (hadKey) {
       this.#notify();
@@ -55,11 +78,12 @@ export class VoiceSettingsStore {
     }
   }
 
-  #save(apiKey: string): void {
+  #save(): void {
     if (!this.#storage) return;
     const payload: VoiceSettingsV1 = {
       version: 1,
-      geminiApiKey: apiKey,
+      geminiApiKey: this.#apiKey ?? '',
+      ...(this.#model !== GEMINI_MODEL ? { geminiModel: this.#model } : {}),
     };
     try {
       this.#storage.setItem(VOICE_SETTINGS_STORAGE_KEY, JSON.stringify(payload));
@@ -81,20 +105,28 @@ export class VoiceSettingsStore {
     }
   }
 
-  #load(): string | null {
-    if (!this.#storage) return null;
+  #load(): LoadedSettings {
+    if (!this.#storage) {
+      return { apiKey: null, model: GEMINI_MODEL };
+    }
     const raw = this.#storage.getItem(VOICE_SETTINGS_STORAGE_KEY);
-    if (!raw) return null;
+    if (!raw) {
+      return { apiKey: null, model: GEMINI_MODEL };
+    }
 
     try {
       const parsed = JSON.parse(raw) as Partial<VoiceSettingsV1>;
       if (parsed.version !== 1 || typeof parsed.geminiApiKey !== 'string') {
-        return null;
+        return { apiKey: null, model: GEMINI_MODEL };
       }
       const trimmed = parsed.geminiApiKey.trim();
-      return trimmed || null;
+      const model = isSupportedGeminiModel(parsed.geminiModel) ? parsed.geminiModel : GEMINI_MODEL;
+      return {
+        apiKey: trimmed || null,
+        model,
+      };
     } catch {
-      return null;
+      return { apiKey: null, model: GEMINI_MODEL };
     }
   }
 }

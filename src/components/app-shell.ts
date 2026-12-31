@@ -269,9 +269,10 @@ export class AppShell extends LitElement {
     if (this.#toastTimer) {
       clearTimeout(this.#toastTimer);
     }
+    const duration = event.detail.tone === 'error' || event.detail.tone === 'warning' ? 5000 : 2800;
     this.#toastTimer = setTimeout(() => {
       this.toast = null;
-    }, 2800);
+    }, duration);
   }
 
   override render() {

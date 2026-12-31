@@ -1,5 +1,5 @@
 import type { AddItemResult, AddItemsResult, AddManyResult, RenameItemResult } from '../state/types';
-import type { VoiceErrorCode } from '../voice/types';
+import type { VoiceErrorCode, VoiceErrorMeta } from '../voice/types';
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -101,7 +101,10 @@ export function formatVoiceAddFeedback(summary: AddItemsResult): ToastMessage {
   return formatBatchFeedback(summary);
 }
 
-export function formatVoiceErrorFeedback(code: VoiceErrorCode): ToastMessage | null {
+export function formatVoiceErrorFeedback(
+  code: VoiceErrorCode,
+  meta?: VoiceErrorMeta,
+): ToastMessage | null {
   switch (code) {
     case 'aborted':
       return null;
@@ -115,14 +118,39 @@ export function formatVoiceErrorFeedback(code: VoiceErrorCode): ToastMessage | n
       return { text: 'Microphone blocked — allow mic access in Chrome', tone: 'error' };
     case 'no-speech':
       return { text: "Didn't catch anything — try again", tone: 'info' };
+    case 'speech-error':
+      return { text: 'Speech recognition failed — try again', tone: 'error' };
     case 'invalid-key':
       return { text: 'Gemini API key rejected — check Settings', tone: 'error' };
+    case 'model-unavailable':
+      return {
+        text: meta?.detail
+          ? `Gemini model error (${meta.status ?? 404}): ${meta.detail}`
+          : `Gemini model unavailable (${meta?.status ?? 404})`,
+        tone: 'error',
+      };
+    case 'server-error':
+      return {
+        text: `Gemini server error (${meta?.status ?? 503}) — try again`,
+        tone: 'error',
+      };
     case 'rate-limited':
       return { text: 'Gemini rate limit reached — try again in a moment', tone: 'warning' };
     case 'timeout':
+      return { text: 'Gemini timed out — try again', tone: 'error' };
     case 'network':
-      return { text: "Couldn't reach Gemini — check your connection", tone: 'error' };
+      return {
+        text: meta?.status
+          ? `Gemini request failed (${meta.status})`
+          : "Couldn't reach Gemini — check your connection",
+        tone: 'error',
+      };
     case 'parse-error':
-      return { text: "Couldn't understand the response — try again", tone: 'error' };
+      return {
+        text: meta?.detail
+          ? `Gemini error${meta.status ? ` (${meta.status})` : ''}: ${meta.detail}`
+          : "Couldn't understand the response — try again",
+        tone: 'error',
+      };
   }
 }

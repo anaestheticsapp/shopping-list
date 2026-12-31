@@ -120,7 +120,10 @@ describe('UI feedback formatting', () => {
     expect(formatVoiceErrorFeedback('mic-denied')?.tone).toBe('error');
     expect(formatVoiceErrorFeedback('invalid-key')?.text).toContain('Settings');
     expect(formatVoiceErrorFeedback('rate-limited')?.tone).toBe('warning');
-    expect(formatVoiceErrorFeedback('timeout')?.tone).toBe('error');
+    expect(formatVoiceErrorFeedback('timeout')?.text).toContain('timed out');
+    expect(formatVoiceErrorFeedback('model-unavailable', { status: 404 })?.text).toContain('404');
+    expect(formatVoiceErrorFeedback('server-error', { status: 503 })?.text).toContain('503');
+    expect(formatVoiceErrorFeedback('speech-error')?.text).toContain('Speech');
     expect(formatVoiceErrorFeedback('no-speech')?.tone).toBe('info');
   });
 });

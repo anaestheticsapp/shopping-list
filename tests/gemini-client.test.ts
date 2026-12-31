@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   GEMINI_ENDPOINT,
   GEMINI_MODEL,
+  buildGeminiModelChain,
   extractItemsWithGemini,
 } from '../src/voice/gemini-client';
 import { VoiceError } from '../src/voice/types';
@@ -66,6 +67,7 @@ describe('extractItemsWithGemini', () => {
 
     const body = JSON.parse(String(capturedInit?.body));
     expect(body.generationConfig.responseMimeType).toBe('application/json');
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
     expect(body.generationConfig.responseSchema.properties.items.type).toBe('ARRAY');
     expect(body.contents[0].parts[0].text).toContain('I still need meat, cheese, and pasta');
     expect(body.contents[0].parts[0].text).toContain('Canned tomatoes');
@@ -141,6 +143,135 @@ describe('extractItemsWithGemini', () => {
         existingItems: [],
       }),
     ).rejects.toMatchObject({ name: 'VoiceError', code: 'missing-key' });
+  });
+
+  it('throws invalid-key when apiKey contains non-ASCII or whitespace characters', async () => {
+    await expect(
+      extractItemsWithGemini({
+        apiKey: 'AIzaTest\nKey',
+        transcript: 'milk',
+        existingItems: [],
+      }),
+    ).rejects.toMatchObject({ name: 'VoiceError', code: 'invalid-key' });
+
+    await expect(
+      extractItemsWithGemini({
+        apiKey: 'AIzaTest—Key',
+        transcript: 'milk',
+        existingItems: [],
+      }),
+    ).rejects.toMatchObject({ name: 'VoiceError', code: 'invalid-key' });
+  });
+
+  it('maps 404 to model-unavailable and 503 to server-error with status details', async () => {
+    const notFound = async () =>
+      new Response(
+        JSON.stringify({ error: { code: 404, message: 'models/gemini-3.8-flash is not found' } }),
+        { status: 404 },
+      );
+
+    await expect(
+      extractItemsWithGemini({
+        apiKey: 'AIzaTest',
+        transcript: 'milk',
+        existingItems: [],
+        fetchImpl: notFound,
+      }),
+    ).rejects.toMatchObject({
+      code: 'model-unavailable',
+      status: 404,
+      detail: 'models/gemini-3.8-flash is not found',
+    });
+
+    const overloaded = async () =>
+      new Response(
+        JSON.stringify({ error: { code: 503, message: 'The model is overloaded' } }),
+        { status: 503 },
+      );
+
+    await expect(
+      extractItemsWithGemini({
+        apiKey: 'AIzaTest',
+        transcript: 'milk',
+        existingItems: [],
+        fetchImpl: overloaded,
+      }),
+    ).rejects.toMatchObject({
+      code: 'server-error',
+      status: 503,
+      detail: 'The model is overloaded',
+    });
+  });
+
+  it('automatically falls back to gemini-3.5-flash-lite when gemini-3.8-flash returns 503', async () => {
+    const calledUrls: string[] = [];
+    const flakyFetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('gemini-3.8-flash')) {
+        return new Response(
+          JSON.stringify({ error: { code: 503, message: 'The model is overloaded' } }),
+          { status: 503 },
+        );
+      }
+      return makeGeminiOkResponse({
+        items: [{ name: 'Pasta', group: 'now' }],
+      });
+    };
+
+    const items = await extractItemsWithGemini({
+      apiKey: 'AIzaTest',
+      transcript: 'need pasta',
+      existingItems: [],
+      fetchImpl: flakyFetch,
+    });
+
+    expect(items).toEqual([{ name: 'Pasta', group: 'now' }]);
+    expect(calledUrls).toHaveLength(2);
+    expect(calledUrls[0]).toContain('gemini-3.8-flash');
+    expect(calledUrls[1]).toContain('gemini-3.5-flash-lite');
+  });
+
+  it('does not try fallback models when the API key is rejected', async () => {
+    let calls = 0;
+    const rejectedFetch = async () => {
+      calls += 1;
+      return new Response('Unauthorized', { status: 401 });
+    };
+
+    await expect(
+      extractItemsWithGemini({
+        apiKey: 'AIzaBadKey',
+        transcript: 'milk',
+        existingItems: [],
+        fetchImpl: rejectedFetch,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid-key' });
+
+    expect(calls).toBe(1);
+  });
+
+  it('builds a deduplicated fallback chain starting with the preferred model', () => {
+    expect(buildGeminiModelChain('gemini-3.8-flash')).toEqual([
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-flash-latest',
+    ]);
+    expect(buildGeminiModelChain('gemini-3.5-flash-lite')).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-flash-latest',
+    ]);
+    expect(buildGeminiModelChain('gemini-flash-latest')).toEqual([
+      'gemini-flash-latest',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+    ]);
+    expect(buildGeminiModelChain('unknown')).toEqual([
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-flash-latest',
+    ]);
   });
 
   it('maps 401, 403, and invalid-key 400 to invalid-key without leaking the key', async () => {

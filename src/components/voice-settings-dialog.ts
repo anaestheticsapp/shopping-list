@@ -1,5 +1,6 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { GEMINI_MODEL, GEMINI_MODEL_OPTIONS } from '../voice/gemini-client';
 import type { VoiceSettingsStore } from '../voice/voice-settings-store';
 
 export const AI_STUDIO_KEY_URL = 'https://aistudio.google.com/apikey';
@@ -103,6 +104,12 @@ export class VoiceSettingsDialog extends LitElement {
       gap: 0.375rem;
     }
 
+    form {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
     label {
       font-size: 0.8125rem;
       font-weight: 600;
@@ -115,7 +122,8 @@ export class VoiceSettingsDialog extends LitElement {
       gap: 0.375rem;
     }
 
-    .key-input {
+    .key-input,
+    .model-select {
       flex: 1;
       min-width: 0;
       min-height: var(--touch-min);
@@ -126,13 +134,20 @@ export class VoiceSettingsDialog extends LitElement {
       color: var(--text-primary);
       font: inherit;
       font-size: 0.9375rem;
+      color-scheme: dark;
+    }
+
+    .model-select {
+      width: 100%;
+      cursor: pointer;
     }
 
     .key-input::placeholder {
       color: var(--text-muted);
     }
 
-    .key-input:focus {
+    .key-input:focus,
+    .model-select:focus {
       outline: 2px solid var(--accent);
       outline-offset: -1px;
       border-color: transparent;
@@ -198,6 +213,9 @@ export class VoiceSettingsDialog extends LitElement {
   protected draft = '';
 
   @state()
+  protected selectedModel: string = GEMINI_MODEL;
+
+  @state()
   protected showKey = false;
 
   @state()
@@ -212,6 +230,7 @@ export class VoiceSettingsDialog extends LitElement {
   open(notice = ''): void {
     const existing = this.settingsStore?.getApiKey() ?? '';
     this.draft = existing;
+    this.selectedModel = this.settingsStore?.getModel() ?? GEMINI_MODEL;
     this.hasSavedKey = existing.length > 0;
     this.showKey = false;
     this.notice = notice;
@@ -253,19 +272,20 @@ export class VoiceSettingsDialog extends LitElement {
       return;
     }
 
+    this.settingsStore.setModel(this.selectedModel);
     this.hasSavedKey = true;
     this.validationError = '';
     this.close();
     this.dispatchEvent(
       new CustomEvent('voice-settings-changed', {
-        detail: { hasKey: true },
+        detail: { hasKey: true, model: this.selectedModel },
         bubbles: true,
         composed: true,
       }),
     );
     this.dispatchEvent(
       new CustomEvent('show-toast', {
-        detail: { text: 'Gemini API key saved', tone: 'success' },
+        detail: { text: 'Voice settings saved', tone: 'success' },
         bubbles: true,
         composed: true,
       }),
@@ -275,6 +295,7 @@ export class VoiceSettingsDialog extends LitElement {
   #onRemoveKey(): void {
     this.settingsStore.clearApiKey();
     this.draft = '';
+    this.selectedModel = GEMINI_MODEL;
     this.hasSavedKey = false;
     this.validationError = '';
     this.close();
@@ -373,6 +394,26 @@ export class VoiceSettingsDialog extends LitElement {
                 : ''}
             </div>
 
+            <div class="field">
+              <label for="gemini-model">Gemini model</label>
+              <select
+                id="gemini-model"
+                class="model-select"
+                .value=${this.selectedModel}
+                @change=${(e: Event) => {
+                  this.selectedModel = (e.target as HTMLSelectElement).value;
+                }}
+              >
+                ${GEMINI_MODEL_OPTIONS.map(
+                  (option) => html`
+                    <option value=${option.id} ?selected=${option.id === this.selectedModel}>
+                      ${option.label}
+                    </option>
+                  `,
+                )}
+              </select>
+            </div>
+
             <div class="actions">
               ${this.hasSavedKey
                 ? html`
@@ -385,7 +426,7 @@ export class VoiceSettingsDialog extends LitElement {
                     </button>
                   `
                 : ''}
-              <button class="btn btn-primary" type="submit">Save key</button>
+              <button class="btn btn-primary" type="submit">Save</button>
             </div>
           </form>
         </div>

@@ -72,7 +72,7 @@ function mapRecognitionError(error: string): VoiceErrorCode {
     case 'aborted':
       return 'aborted';
     default:
-      return 'network';
+      return 'speech-error';
   }
 }
 

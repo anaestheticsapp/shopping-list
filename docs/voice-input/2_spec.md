@@ -83,6 +83,7 @@ Add a one-tap English voice input flow to the existing Android Chrome shopping-l
 - **Dialog:** Native HTML `<dialog>` (`showModal()`) styled with existing dark tokens (`--bg-surface`, `--border-subtle`, `--accent`, dark `::backdrop`), dismissible via Close button, Escape key, or backdrop click.
 - **Contents:**
   - API key input (`type="password"` by default, `autocomplete="off"`, `spellcheck="false"`) with a Show/Hide toggle button (`44×44px`).
+  - **Gemini model** `<select>` dropdown defaulting to `gemini-3.8-flash` (`Gemini 3.8 Flash`, `Gemini 3.5 Flash-Lite`, `Gemini Flash Latest`), with automatic fallback across the remaining models on `503`/`429`/`404`.
   - One-line explanation that the key stays strictly in this browser's `localStorage` and is never sent anywhere except Google's Gemini API, plus a `target="_blank" rel="noopener noreferrer"` link to Google AI Studio (`https://aistudio.google.com/apikey`).
   - **Save** button (trims whitespace; ignores blank submit with inline validation) and **Remove key** button (shown when a key is saved).
   - Optional contextual banner when opened from the mic button while unconfigured.
@@ -292,7 +293,6 @@ export async function extractItemsWithGemini(
 - **Pre-add review / confirmation popup:** Explicitly skipped in favor of instant direct-add (delete unwanted items later).
 - **Direct audio upload (`MediaRecorder` → Gemini multimodal audio):** Deferred; Web Speech API gives instant auto-stop on silence, live interim text, and tiny text payloads.
 - **Non-English languages / language switcher:** English (`en-GB`) only in V1.
-- **Custom model selector in Settings UI:** Hardcoding `gemini-3.8-flash` keeps Settings focused on a single API key field; can be exposed in V2 if needed.
 - **Undo button inside the voice toast:** Deferred to keep V1 toast chrome minimal (items can already be deleted with one tap on the row).
 
 ---
